@@ -11,6 +11,9 @@ const QRCode = require('qrcode');
 const crypto = require('crypto');
 const TOKEN_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
+// 같은 QR(인증번호)로 허용하는 인증 실패 횟수. 넘으면 인증번호와 토큰을 새로 발급한다.
+const MAX_AUTH_FAILURES = 5;
+
 function generateAuthCode() {
   return crypto.randomInt(100000, 1000000).toString();   // 6자리 (100000 ~ 999999)
 }
@@ -242,14 +245,28 @@ app.post('/verify_auth_code', (req, res) => {
 
       console.log(`인증 성공: "${code}" `);
 
-      wss.clients.forEach(client => {
-          if (client.readyState === WebSocket.OPEN) {
-              client.send(JSON.stringify({ type: 'AUTH_SUCCESS', code }));
-          }
-      });
+      // 인증한 기기의 단말에만 알린다 (다른 단말에는 보내지 않음)
+      const device = clients[code];
+      if (device && device.readyState === WebSocket.OPEN) {
+          device.send(JSON.stringify({ type: 'AUTH_SUCCESS', code }));
+      }
 
       return res.status(200).json({ success: true, message: '인증 성공' });
   } else {
+      if (request) {
+          request.failCount = (request.failCount || 0) + 1;
+          console.log(`인증 실패: "${code}" (${request.failCount}/${MAX_AUTH_FAILURES})`);
+
+          if (request.failCount >= MAX_AUTH_FAILURES) {
+              // 같은 인증번호로 계속 맞혀 보는 것을 막기 위해 즉시 새 QR·인증번호를 발급한다
+              request.failCount = 0;
+              if (clients[code]) {
+                  sendQrCodeToClient(clients[code], code);
+              }
+              console.log(`실패 횟수 초과: "${code}"의 인증번호를 새로 발급했습니다.`);
+              return res.status(429).json({ success: false, message: '인증 실패 횟수를 초과했습니다. 새 QR 코드를 스캔해 주세요.' });
+          }
+      }
       return res.status(401).json({ success: false, message: '인증 실패' });
   }
 });

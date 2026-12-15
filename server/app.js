@@ -6,6 +6,23 @@ const bcrypt = require('bcrypt');
 const cors = require('cors');
 const QRCode = require('qrcode');
 
+// 인증번호와 QR 토큰은 예측할 수 없어야 하므로 Math.random() 대신
+// 암호학적으로 안전한 난수(crypto)를 사용한다.
+const crypto = require('crypto');
+const TOKEN_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+function generateAuthCode() {
+  return crypto.randomInt(100000, 1000000).toString();   // 6자리 (100000 ~ 999999)
+}
+
+function generateToken(length = 6) {
+  let token = '';
+  for (let i = 0; i < length; i++) {
+    token += TOKEN_CHARS[crypto.randomInt(TOKEN_CHARS.length)];
+  }
+  return token;
+}
+
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
@@ -132,7 +149,7 @@ app.post('/generate_qr', (req, res) => {
       item.status = 'off';
     }
 
-    const authCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const authCode = generateAuthCode();
     clientQrRequests[code] = { authCode };
 
     sendQrCodeToClient(clients[code], code);
@@ -153,8 +170,8 @@ function sendQrCodeToClient(client, code) {
     }
 
     const qrContent = code;
-    const authCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const randomToken = Math.random().toString(36).substring(2, 8).toUpperCase(); 
+    const authCode = generateAuthCode();
+    const randomToken = generateToken(); 
 
     if (!clientQrRequests[code]) {
       clientQrRequests[code] = { authCode, randomToken, qrSendCount: 0 };
